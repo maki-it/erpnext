@@ -3,6 +3,7 @@
   "extends": [
     "github>maki-it/renovate-config"
   ],
+  "platformAutomerge": false,
   "git-submodules": {
     "enabled": true
   },
@@ -31,6 +32,33 @@
       "depNameTemplate": "frappe/frappe",
       "datasourceTemplate": "github-tags",
       "versioningTemplate": "semver-coerced"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Update Frappe and its apps together and only after manual review",
+      "matchPackageNames": [
+        "frappe/frappe",
+        "frappe/erpnext",
+        "frappe/crm",
+        "frappe/insights"
+      ],
+      "groupName": "frappe apps",
+      "automerge": false,
+      "groupSlug": "frappe-apps"
+    },
+    {
+      "description": "Propose new major versions only after approval in the dependency dashboard",
+      "matchPackageNames": [
+        "frappe/frappe",
+        "frappe/erpnext",
+        "frappe/crm",
+        "frappe/insights"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
     }
   ]
 }

@@ -27,6 +27,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
 
     permissions:
       contents: read
@@ -38,8 +39,15 @@ jobs:
         with:
           submodules: true
 
-      # Resolve which apps to install: prefer the workflow-dispatch input,
-      # fall back to the committed apps.json file.
+      # Without a valid `branch`, bench silently builds an app's default branch (develop).
+      - name: Validate version pins
+        run: |
+          grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+' frappe-version.txt \
+            || { echo "::error file=frappe-version.txt::Must be a release tag such as v16.68.0"; exit 1; }
+          invalid="$(jq -r '.[] | select((.branch // "" | tostring | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) | not) | .url' apps.json)"
+          [ -z "${invalid}" ] \
+            || { echo "::error file=apps.json::No release tag in \"branch\" for: ${invalid//$'\n'/, }"; exit 1; }
+
       - name: Prepare apps JSON
         run: |
           echo "FRAPPE_REF=$(cat frappe-version.txt)" >> $GITHUB_ENV

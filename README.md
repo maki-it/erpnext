@@ -13,7 +13,7 @@ You can customize this list by modifying `apps.json` and rebuilding the image (s
 Apps in `apps.json` are pinned to release tags via the `branch` field (e.g. `v16.64.1`).
 The field must be named `branch`: other names such as `version` are ignored and the app's default branch (`develop`) is built instead.
 [Frappe Framework](https://github.com/frappe/frappe) is pinned in `frappe-version.txt` (e.g. `v16.68.0`).
-The smoke test fails the build if an installed version differs from its pin.
+The build fails if a pin is not a release tag or an installed version differs from its pin.
 
 Images are tagged with the ERPNext version (e.g. `16.64.1`) and additionally with the commit (e.g. `16.64.1-abc1234`).
 
@@ -21,11 +21,21 @@ Images are tagged with the ERPNext version (e.g. `16.64.1`) and additionally wit
 
 [Renovate](https://docs.renovatebot.com/) is configured via [`renovate.json`](./renovate.json)
 to watch those tags and automatically open a pull request whenever a new release is published
-upstream. Merging the PR into `main` triggers a new Docker image build and push.
+upstream. Frappe and its apps are updated together and are never merged automatically; new major
+versions need approval in the dependency dashboard first.
+Merging the PR into `main` triggers a new Docker image build and push.
+
+### Upgrading an instance
+
+Take a backup, use a specific image tag and run `bench --site <site> migrate` afterwards.
+Downgrading a site is not supported, so test major upgrades on a copy first.
 
 ## Local image build
 
 1. Clone this repository with submodules:
+```bash
+git clone --recurse-submodules https://github.com/maki-it/erpnext
+```
 2. Define custom apps in `apps.json` (optional, see above).
 3. Build the image:
 ```bash
