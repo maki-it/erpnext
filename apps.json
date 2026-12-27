@@ -1,14 +1,14 @@
 [
   {
     "url": "https://github.com/frappe/erpnext.git",
-    "branch": "develop"
+    "branch": "v16.64.1"
   },
   {
     "url": "https://github.com/frappe/crm.git",
-    "branch": "develop"
+    "branch": "v16.10.0"
   },
   {
     "url": "https://github.com/frappe/insights.git",
-    "branch": "develop"
+    "branch": "v3.52.2"
   }
 ]
