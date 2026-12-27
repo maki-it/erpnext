@@ -46,3 +46,14 @@ docker build \
  --tag=custom:16 \
  --file=frappe_docker/images/layered/Containerfile frappe_docker
 ```
+
+## Pull request checks
+
+Every pull request that changes the image runs these checks:
+
+- **App compatibility:** each app must support the pinned Frappe version according to its `pyproject.toml`
+  ([`scripts/check-compatibility.py`](./scripts/check-compatibility.py)).
+- **Upgrade test:** a fresh site with a custom DocType and a custom field is created with the version on `main`
+  and migrated to the new version ([`scripts/test-upgrade.sh`](./scripts/test-upgrade.sh)).
+
+They do not cover existing data, so test major upgrades on a copy of the real site as well.
