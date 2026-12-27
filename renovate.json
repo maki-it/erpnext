@@ -46,6 +46,18 @@
       "groupName": "frappe apps",
       "automerge": false,
       "groupSlug": "frappe-apps"
+    },
+    {
+      "description": "Renovate knows no release dates for submodules, so any minimumReleaseAge would block updates forever. Only take releases for Frappe 16 (+f16), change this with the next Frappe major version",
+      "matchManagers": [
+        "git-submodules"
+      ],
+      "matchDepNames": [
+        "frappe_docker"
+      ],
+      "allowedVersions": "/\\+f16$/",
+      "minimumReleaseAge": null,
+      "separateMultipleMajor": false
     }
   ]
 }
