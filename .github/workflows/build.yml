@@ -23,7 +23,8 @@ on:
 
 concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel a release
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -54,6 +55,7 @@ jobs:
           echo "FRAPPE_REF=$(cat frappe-version.txt)" >> $GITHUB_ENV
           echo "ERPNEXT_VERSION=$(jq -er '.[] | select(.url | endswith("/erpnext.git")) | .branch | ltrimstr("v")' apps.json)" >> $GITHUB_ENV
           echo "APPS_JSON_HASH=$(sha256sum apps.json | awk '{print $1}')" >> $GITHUB_ENV
+          echo "CANDIDATE=ghcr.io/${GITHUB_REPOSITORY}:candidate-$(git ls-tree HEAD apps.json frappe-version.txt frappe_docker .github/workflows/build.yml | sha256sum | cut -c1-16)" >> $GITHUB_ENV
           echo "APPS_METADATA=$(jq -r '[ .[] | "\((.url | sub("\\.git$"; "") | split("/") | .[-2:] | join("/")) )@\(.branch)" ] | join(",")' apps.json)" >> $GITHUB_ENV
 
       - name: Log in to GitHub Container Registry
@@ -78,15 +80,35 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           labels: |
+            org.opencontainers.image.revision=${{ github.event.pull_request.head.sha || github.sha }}
             frappe.ref=${{ env.FRAPPE_REF }}
             frappe.apps=${{ env.APPS_METADATA }}
+          annotations: |
+            org.opencontainers.image.revision=${{ github.event.pull_request.head.sha || github.sha }}
           tags: |
             type=raw,value=${{ env.ERPNEXT_VERSION }}
             type=sha,format=short,prefix=${{ env.ERPNEXT_VERSION }}-
 
+      # A candidate is an image that passed all checks. Its tag is a hash of everything it was built
+      # from, so main releases exactly the image that was tested in the pull request.
+      - name: Look for a tested image
+        id: tested
+        run: |
+          if digest="$(docker buildx imagetools inspect "${CANDIDATE}" --format '{{.Manifest.Digest}}')"; then
+            echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Using tested image::${CANDIDATE}@${digest}"
+          fi
+
+      - name: Pull tested image
+        if: ${{ steps.tested.outputs.digest && github.event_name == 'pull_request' }}
+        run: |
+          docker pull --quiet "${CANDIDATE}@${{ steps.tested.outputs.digest }}"
+          docker tag "${CANDIDATE}@${{ steps.tested.outputs.digest }}" "erpnext-smoke:${GITHUB_SHA}"
+
       # No GitHub Actions cache: exporting the ~4 GB app layer takes longer than building it.
       # The push step below reuses this build from the local builder.
       - name: Build image for smoke test
+        if: ${{ !steps.tested.outputs.digest }}
         uses: docker/build-push-action@v7
         with:
           file: frappe_docker/images/layered/Containerfile
@@ -104,6 +126,7 @@ jobs:
           sbom: false
 
       - name: Smoke test image
+        if: ${{ !steps.tested.outputs.digest || github.event_name == 'pull_request' }}
         run: |
           set -euo pipefail
           script_path="${RUNNER_TEMP}/erpnext-smoke-test.sh"
@@ -150,29 +173,40 @@ jobs:
             /tmp/erpnext-smoke-test.sh
           echo "::endgroup::"
 
-      # Migrates a fresh site from the version on the target branch to the version in this PR
+      # Migrates a fresh site from the previous version to this one and checks the complete stack
       - name: Test upgrade from current version
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ !steps.tested.outputs.digest || github.event_name == 'pull_request' }}
+        env:
+          PREVIOUS: ${{ github.event_name == 'pull_request' && github.base_ref || github.event.before }}
         run: |
-          git fetch --quiet --depth=1 origin "${GITHUB_BASE_REF}"
+          new_image="erpnext-smoke:${GITHUB_SHA}"
+          git fetch --quiet --depth=1 origin "${PREVIOUS}"
           current="$(git show FETCH_HEAD:apps.json | jq -r '.[] | select(.url | endswith("/erpnext.git")) | .branch // ""')"
-          if [[ ! "${current}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::warning title=Upgrade test skipped::${GITHUB_BASE_REF} does not pin an ERPNext release"
-            exit 0
-          fi
           current_image="ghcr.io/${GITHUB_REPOSITORY}:${current#v}"
-          docker pull --quiet "${current_image}" \
-            || { echo "::error title=Upgrade test failed::${current_image} is not published yet, re-run this job later"; exit 1; }
-          bash scripts/test-upgrade.sh "${current_image}" "erpnext-smoke:${GITHUB_SHA}"
+          if [[ ! "${current}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::warning title=Only tested a new installation::The previous commit does not pin an ERPNext release"
+            current_image="${new_image}"
+          elif ! docker pull --quiet "${current_image}"; then
+            if [ "${GITHUB_EVENT_NAME}" = pull_request ]; then
+              echo "::error title=Upgrade test failed::${current_image} is not published yet, re-run this job later"
+              exit 1
+            fi
+            echo "::warning title=Only tested a new installation::${current_image} is not published"
+            current_image="${new_image}"
+          fi
+          bash scripts/test-upgrade.sh "${current_image}" "${new_image}"
 
-      - name: Build and push image
-        if: ${{ github.event_name != 'pull_request' }}
+      # Reuses the build above and adds provenance and SBOM. Forks cannot push, main builds for them.
+      - name: Push tested image
+        if: ${{ !steps.tested.outputs.digest && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: docker/build-push-action@v7
         with:
           file: frappe_docker/images/layered/Containerfile
           context: frappe_docker
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: |
+            ${{ env.CANDIDATE }}
+            ${{ github.event_name != 'pull_request' && steps.meta.outputs.tags || '' }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
           build-args: |
@@ -182,3 +216,16 @@ jobs:
             apps_json=apps.json
           provenance: true
           sbom: true
+
+      - name: Release tested image
+        if: ${{ steps.tested.outputs.digest && github.event_name != 'pull_request' }}
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.tested.outputs.digest }}
+        run: |
+          while read -r tag; do
+            docker buildx imagetools create --tag "${tag}" "${CANDIDATE}@${DIGEST}"
+            [ "$(docker buildx imagetools inspect "${tag}" --format '{{.Manifest.Digest}}')" = "${DIGEST}" ] \
+              || { echo "::error title=Release failed::${tag} is not the tested image"; exit 1; }
+            echo "::notice title=Released::${tag}@${DIGEST}"
+          done <<< "${TAGS}"
