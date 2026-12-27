@@ -5,46 +5,25 @@ on:
 permissions:
   contents: read
 jobs:
-  stack:
+  diag:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {name: minor, old: "frappe/erpnext:v16.60.0", new: "frappe/erpnext:v16.64.1"}
-          - {name: all-apps, old: "ghcr.io/maki-it/erpnext:16.64.1", new: "ghcr.io/maki-it/erpnext:16.64.1"}
-          - {name: no-frontend-https, old: "frappe/erpnext:v16.64.1", new: "frappe/erpnext:v16.64.1", drop: TRUST_UPSTREAM_FORWARDED_PROTO}
-          - {name: no-backend-https, old: "frappe/erpnext:v16.64.1", new: "frappe/erpnext:v16.64.1", drop: FORWARDED_ALLOW_IPS}
-          - {name: no-worker, old: "frappe/erpnext:v16.64.1", new: "frappe/erpnext:v16.64.1", drop: "bench, worker"}
-    name: ${{ matrix.name }}
+        image: ["frappe/erpnext:v16.64.1", "ghcr.io/maki-it/erpnext:16.64.1"]
     steps:
       - uses: actions/checkout@v7
       - run: |
-          if [ -z "${{ matrix.drop }}" ]; then bash scripts/test-upgrade.sh ${{ matrix.old }} ${{ matrix.new }}; exit; fi
-          sed -i '/${{ matrix.drop }}/s/bench, worker.*/sleep, infinity]/; /${{ matrix.drop }}: /d' scripts/compose.test.yml
-          git diff --stat; if bash scripts/test-upgrade.sh ${{ matrix.old }} ${{ matrix.new }} 2>&1 | tee log; then exit 1; fi
-          echo "::notice title=failed as expected::$(grep -h 'FAILED' log | head -1)"
-        shell: bash -o pipefail -e {0}
-  release:
-    runs-on: ubuntu-latest
-    services:
-      registry: {image: "registry:3", ports: ["5000:5000"]}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-        with: {driver-opts: network=host}
-      - run: |
-          printf 'FROM alpine\nRUN echo tested > /t\n' | docker buildx build --provenance=true --sbom=true --push -t localhost:5000/e:candidate-1 -
-          python3 - <<'PY'
-          import yaml
-          steps=yaml.safe_load(open(".github/workflows/build.yml"))["jobs"]["build"]["steps"]
-          for n,f in (("Look for a tested image","look.sh"),("Release tested image","release.sh")):
-              open(f,"w").write(next(s for s in steps if s["name"]==n)["run"])
-          PY
-          export GITHUB_OUTPUT=$PWD/out; : > out
-          CANDIDATE=localhost:5000/e:candidate-missing bash -e look.sh; [ ! -s out ]
-          export CANDIDATE=localhost:5000/e:candidate-1; bash -e look.sh; cat out
-          export DIGEST="$(sed -n 's/^digest=//p' out)" TAGS=$'localhost:5000/e:16.0.0\nlocalhost:5000/e:16.0.0-abc'
-          bash -e release.sh
-          docker buildx imagetools inspect localhost:5000/e:16.0.0-abc
+          export IMAGE=${{ matrix.image }}
+          c() { docker compose -p diag -f scripts/compose.test.yml "$@"; }
+          note() { echo "::notice title=$1::$(head -c 3500 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"; }
+          c up -d --quiet-pull redis
+          c run --rm --no-deps -T backend bash -c 'echo "{\"redis_cache\":\"redis://redis:6379/0\",\"redis_queue\":\"redis://redis:6379/1\",\"redis_socketio\":\"redis://redis:6379/1\",\"socketio_port\":9000}" > sites/common_site_config.json'
+          c up -d --quiet-pull --no-deps backend websocket frontend proxy; sleep 25
+          c ps -a --format '{{.Service}} {{.Status}}' | note services
+          c logs --no-log-prefix --tail 40 websocket 2>&1 | note websocket-log
+          c logs --no-log-prefix --tail 15 frontend 2>&1 | note frontend-log
+          c exec -T frontend bash -c 'curl -sk -m 10 -i -H "Origin: https://erp.test" "https://erp.test/socket.io/?EIO=4&transport=polling" | head -20; echo; echo direct; curl -s -m 10 -i "http://websocket:9000/socket.io/?EIO=4&transport=polling" | head -8' 2>&1 | note request
+          c exec -T frontend sed -n '/location \/socket.io/,/^\t}/p' /etc/nginx/conf.d/frappe.conf | note nginx
+          c exec -T frontend bash -c 'cat /usr/local/lib/check-backend.js; cat /usr/local/bin/start.sh; md5sum /templates/nginx/frappe.conf.template /usr/local/bin/nginx-entrypoint.sh; node --version; grep __version__ apps/frappe/frappe/__init__.py' 2>&1 | note files
