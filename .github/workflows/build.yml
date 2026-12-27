@@ -68,6 +68,9 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          # The runner is discarded anyway, removing the builder only takes time
+          cleanup: false
 
       - name: Extract Docker metadata
         id: meta
@@ -81,6 +84,8 @@ jobs:
             type=raw,value=${{ env.ERPNEXT_VERSION }}
             type=sha,format=short,prefix=${{ env.ERPNEXT_VERSION }}-
 
+      # No GitHub Actions cache: exporting the ~4 GB app layer takes longer than building it.
+      # The push step below reuses this build from the local builder.
       - name: Build image for smoke test
         uses: docker/build-push-action@v7
         with:
@@ -97,8 +102,6 @@ jobs:
             apps_json=apps.json
           provenance: false
           sbom: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Smoke test image
         run: |
@@ -179,5 +182,3 @@ jobs:
             apps_json=apps.json
           provenance: true
           sbom: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
