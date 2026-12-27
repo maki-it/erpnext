@@ -6,19 +6,17 @@ on:
       - main
     paths:
       - ".github/workflows/build.yml"
-      - ".gitmodules"
+      - "Containerfile"
       - "apps.json"
       - "frappe-version.txt"
-      - "frappe_docker"
-      - "frappe_docker/**"
+      - "image/**"
   pull_request:
     paths:
       - ".github/workflows/build.yml"
-      - ".gitmodules"
+      - "Containerfile"
       - "apps.json"
       - "frappe-version.txt"
-      - "frappe_docker"
-      - "frappe_docker/**"
+      - "image/**"
       - "scripts/**"
 
 concurrency:
@@ -38,8 +36,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-        with:
-          submodules: true
 
       # Without a valid `branch`, bench silently builds an app's default branch (develop).
       - name: Validate version pins
@@ -54,8 +50,7 @@ jobs:
         run: |
           echo "FRAPPE_REF=$(cat frappe-version.txt)" >> $GITHUB_ENV
           echo "ERPNEXT_VERSION=$(jq -er '.[] | select(.url | endswith("/erpnext.git")) | .branch | ltrimstr("v")' apps.json)" >> $GITHUB_ENV
-          echo "APPS_JSON_HASH=$(sha256sum apps.json | awk '{print $1}')" >> $GITHUB_ENV
-          echo "CANDIDATE=ghcr.io/${GITHUB_REPOSITORY}:candidate-$(git ls-tree HEAD apps.json frappe-version.txt frappe_docker .github/workflows/build.yml | sha256sum | cut -c1-16)" >> $GITHUB_ENV
+          echo "CANDIDATE=ghcr.io/${GITHUB_REPOSITORY}:candidate-$(git ls-tree HEAD Containerfile image apps.json frappe-version.txt .github/workflows/build.yml | sha256sum | cut -c1-16)" >> $GITHUB_ENV
           echo "APPS_METADATA=$(jq -r '[ .[] | "\((.url | sub("\\.git$"; "") | split("/") | .[-2:] | join("/")) )@\(.branch)" ] | join(",")' apps.json)" >> $GITHUB_ENV
 
       - name: Log in to GitHub Container Registry
@@ -111,17 +106,14 @@ jobs:
         if: ${{ !steps.tested.outputs.digest }}
         uses: docker/build-push-action@v7
         with:
-          file: frappe_docker/images/layered/Containerfile
-          context: frappe_docker
+          file: Containerfile
+          context: .
           push: false
           load: true
           tags: erpnext-smoke:${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            FRAPPE_BRANCH=${{ env.FRAPPE_REF }}
-            CACHE_BUST=${{ env.APPS_JSON_HASH }}
-          secret-files: |
-            apps_json=apps.json
+            FRAPPE_VERSION=${{ env.FRAPPE_REF }}
           provenance: false
           sbom: false
 
@@ -201,8 +193,8 @@ jobs:
         if: ${{ !steps.tested.outputs.digest && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: docker/build-push-action@v7
         with:
-          file: frappe_docker/images/layered/Containerfile
-          context: frappe_docker
+          file: Containerfile
+          context: .
           push: true
           tags: |
             ${{ env.CANDIDATE }}
@@ -210,10 +202,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
           build-args: |
-            FRAPPE_BRANCH=${{ env.FRAPPE_REF }}
-            CACHE_BUST=${{ env.APPS_JSON_HASH }}
-          secret-files: |
-            apps_json=apps.json
+            FRAPPE_VERSION=${{ env.FRAPPE_REF }}
           provenance: true
           sbom: true
 
