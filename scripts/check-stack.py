@@ -1,5 +1,6 @@
 """Checks a running stack through its HTTPS proxy. Runs in the backend container, see test-upgrade.sh."""
 
+import json
 import os
 import re
 import time
@@ -24,21 +25,34 @@ def check(name, passed, detail=""):
 
 def wait_for(name, condition, seconds=120):
     end = time.monotonic() + seconds
-    while time.monotonic() < end:
+    while True:
         try:
-            if condition():
-                return check(name, True)
-        except requests.RequestException:
-            pass
+            result = condition()
+            if result:
+                check(name, True)
+                return result
+        except requests.RequestException as error:
+            result = error
+        if time.monotonic() > end:
+            check(name, False, f"not ready after {seconds} seconds, last result: {result}")
         time.sleep(2)
-    check(name, False, f"not ready after {seconds} seconds")
 
 
-def polling(origin):
+def connect_live_updates(origin):
+    """Signs in to Socket.IO like a browser and returns a function to receive and send packets."""
     params = {"EIO": "4", "transport": "polling"}
-    return requests.get(
-        f"{URL}/socket.io/", params=params, headers={"Origin": origin}, verify=False, timeout=30
-    ).status_code
+
+    def poll(data=None):
+        method = "POST" if data else "GET"
+        response = http.request(
+            method, f"{URL}/socket.io/", params=params, data=data, headers={"Origin": origin}, timeout=60
+        )
+        response.raise_for_status()
+        return response.text
+
+    params["sid"] = json.loads(poll()[1:])["sid"]
+    poll(f"40/{SITE},")
+    return poll
 
 
 wait_for("site responds", lambda: http.get(f"{URL}/api/method/ping", timeout=10).status_code == 200)
@@ -55,14 +69,24 @@ check("session cookie is HTTPS only", any(c.name == "sid" and c.secure for c in 
 user = http.get(f"{URL}/api/method/frappe.auth.get_logged_user", timeout=30).json().get("message")
 check("session", user == "Administrator", user)
 
-wait_for("live updates", lambda: polling(URL) == 200, seconds=30)
-check("live updates reject other origins", polling("https://example.org") != 200)
-
 resource = http.get(f"{URL}/.well-known/oauth-protected-resource", timeout=30).json().get("resource")
 check("OAuth and MCP addresses use HTTPS", resource == URL, resource)
 
 frappe.init(SITE)
 frappe.connect()
+
+poll = wait_for("live updates connect", lambda: connect_live_updates(URL), seconds=30)
+answer = poll()
+check("live updates accept the session", answer.startswith(f"40/{SITE},"), answer)
+frappe.publish_realtime("upgrade_check", user="Administrator")
+event = poll()
+check("live updates deliver events", '"upgrade_check"' in event, event)
+try:
+    connect_live_updates("https://example.org")
+    check("live updates reject other origins", False)
+except requests.HTTPError as error:
+    check("live updates reject other origins", True, error.response.status_code)
+
 file = frappe.get_doc(
     {"doctype": "File", "file_name": "upgrade-check.txt", "is_private": 1, "content": "kept"}
 ).insert()

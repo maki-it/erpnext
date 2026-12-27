@@ -31,7 +31,15 @@ Merging the PR into `main` releases the image that was tested in the PR (see [be
 Take a backup, use a specific image tag and run `bench --site <site> migrate` afterwards.
 Downgrading a site is not supported, so test major upgrades on a copy first.
 
-### Running behind an HTTPS proxy
+### Configuration
+
+`common_site_config.json` must contain the internal address of the backend. Newer images do not start the
+`websocket` service without it:
+
+```bash
+bench set-config -g webserver_host backend
+bench set-config -gp webserver_port 8000
+```
 
 Set these variables if a proxy such as Traefik terminates HTTPS, and only if clients cannot bypass that proxy:
 

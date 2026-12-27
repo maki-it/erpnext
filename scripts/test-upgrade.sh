@@ -45,6 +45,8 @@ bench set-config -g redis_cache redis://redis:6379/0
 bench set-config -g redis_queue redis://redis:6379/1
 bench set-config -g redis_socketio redis://redis:6379/1
 bench set-config -gp socketio_port 9000
+bench set-config -g webserver_host backend
+bench set-config -gp webserver_port 8000
 install=()
 for app in erpnext $(grep -vxE 'frappe|erpnext' sites/apps.txt || true); do
   [ -d "apps/${app}" ] && install+=("--install-app=${app}")

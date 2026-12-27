@@ -5,25 +5,29 @@ on:
 permissions:
   contents: read
 jobs:
-  diag:
+  stack:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        image: ["frappe/erpnext:v16.64.1", "ghcr.io/maki-it/erpnext:16.64.1"]
+        include:
+          - {name: minor, old: "frappe/erpnext:v16.60.0", new: "frappe/erpnext:v16.64.1"}
+          - {name: all-apps, old: "ghcr.io/maki-it/erpnext:16.64.1", new: "ghcr.io/maki-it/erpnext:16.64.1"}
+          - {name: no-frontend-https, edit: "/TRUST_UPSTREAM_FORWARDED_PROTO: /d", expect: "HTTPS only"}
+          - {name: no-backend-https, edit: "/FORWARDED_ALLOW_IPS: /d", expect: "HTTPS only"}
+          - {name: no-worker, edit: "s/bench, worker.*/sleep, infinity]/", expect: "background job"}
+          - {name: no-websocket, edit: "s/node, .*/sleep, infinity]/", expect: "live updates connect"}
+          - {name: no-webserver-host, edit: "/webserver_host/d", expect: "live updates connect"}
+          - {name: no-scheduler, edit: "s/bench, schedule]/sh, -c, exit 1]/", expect: "check that all services keep running"}
+    name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
       - run: |
-          export IMAGE=${{ matrix.image }}
-          c() { docker compose -p diag -f scripts/compose.test.yml "$@"; }
-          note() { echo "::notice title=$1::$(head -c 3500 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"; }
-          c up -d --quiet-pull redis
-          c run --rm --no-deps -T backend bash -c 'echo "{\"redis_cache\":\"redis://redis:6379/0\",\"redis_queue\":\"redis://redis:6379/1\",\"redis_socketio\":\"redis://redis:6379/1\",\"socketio_port\":9000}" > sites/common_site_config.json'
-          c up -d --quiet-pull --no-deps backend websocket frontend proxy; sleep 25
-          c ps -a --format '{{.Service}} {{.Status}}' | note services
-          c logs --no-log-prefix --tail 40 websocket 2>&1 | note websocket-log
-          c logs --no-log-prefix --tail 15 frontend 2>&1 | note frontend-log
-          c exec -T frontend bash -c 'curl -sk -m 10 -i -H "Origin: https://erp.test" "https://erp.test/socket.io/?EIO=4&transport=polling" | head -20; echo; echo direct; curl -s -m 10 -i "http://websocket:9000/socket.io/?EIO=4&transport=polling" | head -8' 2>&1 | note request
-          c exec -T frontend sed -n '/location \/socket.io/,/^\t}/p' /etc/nginx/conf.d/frappe.conf | note nginx
-          c exec -T frontend bash -c 'cat /usr/local/lib/check-backend.js; cat /usr/local/bin/start.sh; md5sum /templates/nginx/frappe.conf.template /usr/local/bin/nginx-entrypoint.sh; node --version; grep __version__ apps/frappe/frappe/__init__.py' 2>&1 | note files
+          if [ -z "${{ matrix.edit }}" ]; then bash scripts/test-upgrade.sh ${{ matrix.old }} ${{ matrix.new }}; exit; fi
+          sed -i '${{ matrix.edit }}' scripts/compose.test.yml scripts/test-upgrade.sh
+          [ -n "$(git diff --stat)" ]
+          if bash scripts/test-upgrade.sh frappe/erpnext:v16.64.1 frappe/erpnext:v16.64.1 2>&1 | tee log; then exit 1; fi
+          grep -E 'FAILED|title=Upgrade test failed' log | grep -q '${{ matrix.expect }}'
+          echo "::notice title=failed as expected::$(grep -hE 'FAILED' log | head -1)"
+        shell: bash -o pipefail -e {0}
