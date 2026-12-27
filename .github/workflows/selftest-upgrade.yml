@@ -1,0 +1,32 @@
+name: Selftest upgrade script (temporary)
+on:
+  push:
+    branches: [feat/upgrade-checks]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: major, old: "frappe/erpnext:v15.129.5", new: "frappe/erpnext:v16.64.1", expect: success}
+          - {name: minor, old: "frappe/erpnext:v16.60.0", new: "frappe/erpnext:v16.64.1", expect: success}
+          - {name: all-apps, old: "ghcr.io/maki-it/erpnext:16.64.1-test", new: "ghcr.io/maki-it/erpnext:16.64.1-test", expect: success}
+          - {name: missing-app, old: "ghcr.io/maki-it/erpnext:16.64.1-test", new: "frappe/erpnext:v16.64.1", expect: failure}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: upgrade
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 scripts/check-compatibility.py
+          bash scripts/test-upgrade.sh "${{ matrix.old }}" "${{ matrix.new }}" 2>&1 | tee log
+      - if: always()
+        run: |
+          grep -vE '^\s*$|%|::(end)?group' log | tail -25 | cut -c1-300 | while IFS= read -r l; do printf '%s%%0A' "${l//%/%25}"; done | sed 's/^/::notice title=log::/'; echo
+          [ "${{ steps.upgrade.outcome }}" = "${{ matrix.expect }}" ]
