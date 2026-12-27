@@ -3,7 +3,8 @@
 # Creates a site with OLD_IMAGE, migrates it with NEW_IMAGE and checks that it still works.
 # Usage: test-upgrade.sh OLD_IMAGE NEW_IMAGE
 
-set -euo pipefail
+# -E: also report failures inside functions
+set -Eeuo pipefail
 
 old_image="$1"
 new_image="$2"

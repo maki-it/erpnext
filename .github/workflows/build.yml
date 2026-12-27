@@ -19,6 +19,7 @@ on:
       - "frappe-version.txt"
       - "frappe_docker"
       - "frappe_docker/**"
+      - "scripts/**"
 
 concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}
@@ -61,6 +62,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check app compatibility
+        run: python3 scripts/check-compatibility.py
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -142,6 +146,21 @@ jobs:
             erpnext-smoke:${{ github.sha }} \
             /tmp/erpnext-smoke-test.sh
           echo "::endgroup::"
+
+      # Migrates a fresh site from the version on the target branch to the version in this PR
+      - name: Test upgrade from current version
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          git fetch --quiet --depth=1 origin "${GITHUB_BASE_REF}"
+          current="$(git show FETCH_HEAD:apps.json | jq -r '.[] | select(.url | endswith("/erpnext.git")) | .branch // ""')"
+          if [[ ! "${current}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::warning title=Upgrade test skipped::${GITHUB_BASE_REF} does not pin an ERPNext release"
+            exit 0
+          fi
+          current_image="ghcr.io/${GITHUB_REPOSITORY}:${current#v}"
+          docker pull --quiet "${current_image}" \
+            || { echo "::error title=Upgrade test failed::${current_image} is not published yet, re-run this job later"; exit 1; }
+          bash scripts/test-upgrade.sh "${current_image}" "erpnext-smoke:${GITHUB_SHA}"
 
       - name: Build and push image
         if: ${{ github.event_name != 'pull_request' }}

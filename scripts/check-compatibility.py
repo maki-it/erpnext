@@ -7,6 +7,7 @@ Reads [tool.bench.frappe-dependencies] from each app's pyproject.toml at its pin
 import json
 import re
 import sys
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -20,8 +21,15 @@ except ImportError:
 
 def fetch_pyproject(repo: str, tag: str) -> dict:
     url = f"https://raw.githubusercontent.com/{repo}/{tag}/pyproject.toml"
-    with urllib.request.urlopen(url, timeout=30) as response:
-        return tomllib.loads(response.read().decode())
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as response:
+                return tomllib.loads(response.read().decode())
+        except urllib.error.URLError as error:
+            # Retry outages, but not a missing file or tag
+            if attempt == 4 or getattr(error, "code", 500) == 404:
+                raise
+            time.sleep(2**attempt)
 
 
 def main() -> int:

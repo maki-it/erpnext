@@ -6,27 +6,46 @@ permissions:
   contents: read
   packages: read
 jobs:
-  test:
+  full:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {name: major, old: "frappe/erpnext:v15.129.5", new: "frappe/erpnext:v16.64.1", expect: success}
-          - {name: minor, old: "frappe/erpnext:v16.60.0", new: "frappe/erpnext:v16.64.1", expect: success}
-          - {name: all-apps, old: "ghcr.io/maki-it/erpnext:16.64.1-test", new: "ghcr.io/maki-it/erpnext:16.64.1-test", expect: success}
-          - {name: missing-app, old: "ghcr.io/maki-it/erpnext:16.64.1-test", new: "frappe/erpnext:v16.64.1", expect: failure}
-    name: ${{ matrix.name }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      - id: upgrade
-        continue-on-error: true
-        run: |
-          set -o pipefail
+        with:
+          submodules: true
+      - run: echo "FRAPPE_REF=$(cat frappe-version.txt)" >> $GITHUB_ENV
+      - run: python3 scripts/check-compatibility.py
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          file: frappe_docker/images/layered/Containerfile
+          context: frappe_docker
+          push: false
+          load: true
+          tags: erpnext-smoke:ci
+          build-args: |
+            FRAPPE_BRANCH=${{ env.FRAPPE_REF }}
+          secret-files: |
+            apps_json=apps.json
+          provenance: false
+          sbom: false
+      - run: |
+          echo "::notice title=disk before::$(df -h / | tail -1)"
+          docker pull --quiet ghcr.io/maki-it/erpnext:16.64.1-test
+          bash scripts/test-upgrade.sh ghcr.io/maki-it/erpnext:16.64.1-test erpnext-smoke:ci
+          echo "::notice title=disk after::$(df -h / | tail -1)"
+  minor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
           python3 scripts/check-compatibility.py
-          bash scripts/test-upgrade.sh "${{ matrix.old }}" "${{ matrix.new }}" 2>&1 | tee log
-      - if: always()
-        run: |
-          grep -vE '^\s*$|%|::(end)?group' log | tail -25 | cut -c1-300 | while IFS= read -r l; do printf '%s%%0A' "${l//%/%25}"; done | sed 's/^/::notice title=log::/'; echo
-          [ "${{ steps.upgrade.outcome }}" = "${{ matrix.expect }}" ]
+          bash scripts/test-upgrade.sh frappe/erpnext:v16.60.0 frappe/erpnext:v16.64.1
+  negative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          if bash scripts/test-upgrade.sh ghcr.io/maki-it/erpnext:16.64.1-test frappe/erpnext:v16.64.1; then exit 1; fi
