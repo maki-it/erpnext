@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - fix/pin-v16-releases
     paths:
       - ".github/workflows/build.yml"
       - ".gitmodules"
@@ -43,6 +44,7 @@ jobs:
       - name: Prepare apps JSON
         run: |
           echo "FRAPPE_REF=$(cat frappe-version.txt)" >> $GITHUB_ENV
+          echo "ERPNEXT_VERSION=$(jq -er '.[] | select(.url | endswith("/erpnext.git")) | .branch | ltrimstr("v")' apps.json)" >> $GITHUB_ENV
           echo "APPS_JSON_HASH=$(sha256sum apps.json | awk '{print $1}')" >> $GITHUB_ENV
           echo "APPS_METADATA=$(jq -r '[ .[] | "\((.url | sub("\\.git$"; "") | split("/") | .[-2:] | join("/")) )@\(.branch)" ] | join(",")' apps.json)" >> $GITHUB_ENV
 
@@ -65,8 +67,8 @@ jobs:
             frappe.ref=${{ env.FRAPPE_REF }}
             frappe.apps=${{ env.APPS_METADATA }}
           tags: |
-            type=raw,value=develop
-            type=sha,format=short,prefix=develop-
+            type=raw,value=${{ env.ERPNEXT_VERSION }},enable={{is_default_branch}}
+            type=raw,value=${{ env.ERPNEXT_VERSION }}-test,enable=${{ github.ref != 'refs/heads/main' }}
 
       - name: Build image for smoke test
         uses: docker/build-push-action@v7
@@ -108,7 +110,7 @@ jobs:
           bench --version 2>&1 | cat
           echo "=== bench version output ==="
           bench version 2>&1 | tee /tmp/bench-version.txt
-          IFS=, read -r -a entries <<< "${APPS_METADATA}"
+          IFS=, read -r -a entries <<< "frappe/frappe@${FRAPPE_REF},${APPS_METADATA}"
           for entry in "${entries[@]}"; do
             repo="${entry%@*}"
             expected="${entry##*@}"
@@ -118,6 +120,7 @@ jobs:
 
             actual="$(awk -v app="${app}" '$1 == app { print $2; exit }' /tmp/bench-version.txt)"
             [ -n "${actual}" ] || { echo "Missing app version in bench output: ${app}"; exit 1; }
+            [ "${actual}" = "${expected#v}" ] || { echo "Version mismatch for ${app}: expected ${expected}, got ${actual}"; exit 1; }
             echo "Validated ${app}: apps.json=${expected}, bench=${actual}"
           done
           echo "=== smoke test passed ==="
@@ -127,6 +130,7 @@ jobs:
           docker run --rm \
             --entrypoint bash \
             -e APPS_METADATA="${APPS_METADATA}" \
+            -e FRAPPE_REF="${FRAPPE_REF}" \
             -v "${script_path}:/tmp/erpnext-smoke-test.sh:ro" \
             erpnext-smoke:${{ github.sha }} \
             /tmp/erpnext-smoke-test.sh
