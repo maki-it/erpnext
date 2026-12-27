@@ -36,7 +36,7 @@
   ],
   "packageRules": [
     {
-      "description": "Update Frappe and its apps together and only after manual review",
+      "description": "Update Frappe and its apps together and never merge automatically, including major versions",
       "matchPackageNames": [
         "frappe/frappe",
         "frappe/erpnext",
@@ -46,19 +46,6 @@
       "groupName": "frappe apps",
       "automerge": false,
       "groupSlug": "frappe-apps"
-    },
-    {
-      "description": "Propose new major versions only after approval in the dependency dashboard",
-      "matchPackageNames": [
-        "frappe/frappe",
-        "frappe/erpnext",
-        "frappe/crm",
-        "frappe/insights"
-      ],
-      "matchUpdateTypes": [
-        "major"
-      ],
-      "dependencyDashboardApproval": true
     }
   ]
 }

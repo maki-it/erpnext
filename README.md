@@ -21,8 +21,8 @@ Images are tagged with the ERPNext version (e.g. `16.64.1`) and additionally wit
 
 [Renovate](https://docs.renovatebot.com/) is configured via [`renovate.json`](./renovate.json)
 to watch those tags and automatically open a pull request whenever a new release is published
-upstream. Frappe and its apps are updated together and are never merged automatically; new major
-versions need approval in the dependency dashboard first.
+upstream. Frappe and its apps are updated together and are never merged automatically. New major
+versions get their own pull request.
 Merging the PR into `main` triggers a new Docker image build and push.
 
 ### Upgrading an instance
