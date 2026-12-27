@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - fix/pin-v16-releases
     paths:
       - ".github/workflows/build.yml"
       - ".gitmodules"
@@ -67,8 +66,8 @@ jobs:
             frappe.ref=${{ env.FRAPPE_REF }}
             frappe.apps=${{ env.APPS_METADATA }}
           tags: |
-            type=raw,value=${{ env.ERPNEXT_VERSION }},enable={{is_default_branch}}
-            type=raw,value=${{ env.ERPNEXT_VERSION }}-test,enable=${{ github.ref != 'refs/heads/main' }}
+            type=raw,value=${{ env.ERPNEXT_VERSION }}
+            type=sha,format=short,prefix=${{ env.ERPNEXT_VERSION }}-
 
       - name: Build image for smoke test
         uses: docker/build-push-action@v7
