@@ -23,7 +23,7 @@ services:
       retries: 60
 
   redis:
-    image: redis:8.6-alpine
+    image: redis:8.12-alpine
 
   backend:
     <<: *app
