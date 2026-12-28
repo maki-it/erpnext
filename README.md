@@ -33,8 +33,8 @@ Downgrading a site is not supported, so test major upgrades on a copy first.
 
 ### Configuration
 
-`common_site_config.json` must contain the internal address of the backend. Newer images do not start the
-`websocket` service without it:
+`common_site_config.json` must contain the internal address of the backend. Otherwise the `websocket` service
+checks sign-ins through the public address:
 
 ```bash
 bench set-config -g webserver_host backend
@@ -52,20 +52,22 @@ Set these variables if a proxy such as Traefik terminates HTTPS, and only if cli
 
 ## Local image build
 
-1. Clone this repository with submodules:
+1. Clone this repository:
 ```bash
-git clone --recurse-submodules https://github.com/maki-it/erpnext
+git clone https://github.com/maki-it/erpnext
 ```
 2. Define custom apps in `apps.json` (optional, see above).
 3. Build the image:
 ```bash
 docker build \
- --build-arg=FRAPPE_PATH=https://github.com/frappe/frappe \
- --build-arg=FRAPPE_BRANCH=$(cat frappe-version.txt) \
- --secret=id=apps_json,src=apps.json \
- --tag=custom:16 \
- --file=frappe_docker/images/layered/Containerfile frappe_docker
+ --build-arg=FRAPPE_VERSION=$(cat frappe-version.txt) \
+ --tag=erpnext:local \
+ --file=Containerfile .
 ```
+
+[`Containerfile`](./Containerfile) installs the apps on top of the base images that Frappe publishes for every release.
+[`image/`](./image) contains the two start scripts. They are based on
+[frappe_docker](https://github.com/frappe/frappe_docker), so check its release notes before a new major version.
 
 ## Build and release
 
@@ -80,6 +82,6 @@ Every pull request that changes the image builds it and runs these checks:
 
 They do not cover existing data, so test major upgrades on a copy of the real site as well.
 
-If all checks pass, the image is pushed as `candidate-<hash>`. The hash covers `apps.json`, `frappe-version.txt`,
-`frappe_docker` and the workflow. After the merge, `main` tags exactly this image as the release. It only builds
+If all checks pass, the image is pushed as `candidate-<hash>`. The hash covers `Containerfile`, `image/`,
+`apps.json`, `frappe-version.txt` and the workflow. After the merge, `main` tags exactly this image as the release. It only builds
 and tests again if there is no candidate for its content, e.g. because another PR was merged in between.
